@@ -93,6 +93,46 @@ class TrackerTest(unittest.TestCase):
         self.feed(ac(35, -110, 41000), 0)
         self.assertEqual(self.t.events, [])
 
+    def test_events_are_timestamped_when_observed(self):
+        self.feed(ac(30.195, -97.67, "ground"), 0)
+        self.feed(ac(30.2, -97.7, 2000, rate=2000), 60)
+        self.assertEqual(self.t.events[-1]["ts"], 60)
+        # a probable landing happened around the last fix, not when we gave up waiting
+        self.feed(ac(36.2, -115.3, 3000, rate=-800, track=100), 3000)
+        self.feed(None, 3000 + server.LOST_AFTER_SECS + 1)
+        self.assertEqual(self.t.events[-1]["ts"], 3000)
+
+    def test_parked_then_seen_at_cruise_days_later_logs_no_takeoff(self):
+        self.feed(ac(30.195, -97.67, "ground"), 0)  # parked at Austin
+        st = self.feed(ac(36.5, -114, 41000), 2 * 86400)  # it flew unseen in between
+        self.assertEqual(st["status"], "airborne")
+        self.assertIsNone(st["origin"])
+        self.assertEqual(self.t.events, [])
+
+    def test_parked_overnight_then_climbing_out_is_a_takeoff(self):
+        self.feed(ac(30.195, -97.67, "ground"), 0)  # transponder off overnight
+        st = self.feed(ac(30.2, -97.7, 2000, rate=2000), 12 * 3600)
+        self.assertEqual(st["origin"]["code"], "KAUS")
+        self.assertEqual([(e["type"], e["ts"]) for e in self.t.events], [("takeoff", 12 * 3600)])
+
+    def test_reappearing_airborne_days_later_starts_a_new_flight(self):
+        self.feed(ac(35, -110, 41000), 0)
+        self.feed(None, server.LOST_AFTER_SECS + 1)  # lost at cruise
+        st = self.feed(ac(37.3, -122.6, 30000), 2 * 86400)
+        self.assertEqual(st["status"], "airborne")
+        self.assertEqual(len(st["trail"]), 1)  # not stitched onto the old flight
+        self.assertEqual(st["last_trail"][0][:2], [35, -110])
+        self.assertIsNone(st["origin"])
+        self.assertEqual(self.t.events, [])
+
+    def test_lost_then_on_ground_days_later_logs_no_landing(self):
+        self.feed(ac(35, -110, 41000), 0)
+        self.feed(None, server.LOST_AFTER_SECS + 1)
+        st = self.feed(ac(36.085, -115.15, "ground"), 2 * 86400)  # landed some time we didn't see
+        self.assertEqual(st["status"], "ground")
+        self.assertEqual(st["at_airport"]["code"], "KLAS")
+        self.assertEqual(self.t.events, [])
+
     def test_enrich_marks_away_from_home_and_broadcasting(self):
         self.feed(ac(36.085, -115.15, "ground"), 1000)  # Las Vegas, ~1,750 km from the Austin site
         planes = {p["tail"]: p for p in server.enrich_planes(self.t, WATCH, 1100)}
