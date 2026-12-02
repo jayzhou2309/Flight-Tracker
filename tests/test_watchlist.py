@@ -77,10 +77,10 @@ class NamesTest(unittest.TestCase):
         self.assertEqual(B.address_key("1 Customer Drive, Suite 4", "72716-0001"), ("1 CUSTOMER DR", "72716"))
         self.assertIsNone(B.address_key("PO Box 9", "72716"))
 
-    def test_bizjet_filter_skips_airliners(self):
-        self.assertTrue(B.FAA_BIZJET.search("BOEING 737-7BC"))
-        self.assertFalse(B.FAA_BIZJET.search("BOEING 737-7H4"))
-        self.assertTrue(B.SKIP_OWNER.search("SOUTHWEST AIRLINES CO"))
+    def test_airlines_are_skipped_by_owner_not_model(self):
+        self.assertTrue(B.FAA_BIZJET.search("BOEING 737-7EL"))  # Las Vegas Sands' corporate 737
+        for airline in ("SOUTHWEST AIRLINES CO", "DELTA AIR LINES INC", "AMERICAN AIRLINES INC"):
+            self.assertTrue(B.SKIP_OWNER.search(airline), airline)
 
 
 class TailHexTest(unittest.TestCase):

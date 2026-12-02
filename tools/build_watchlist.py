@@ -43,11 +43,11 @@ ADSBX_URL = "http://downloads.adsbexchange.com/downloads/basic-ac-db.json.gz"
 UA = "Mozilla/5.0 (flight-tracker-dashboard)"
 
 # Business-jet models only: drops freighters, airliners, trainers, warbirds, drones.
-# Boeing counts only as a BBJ (customer code BC); a plain 737-700 is an airliner.
+# 737s count (corporate 737s carry ordinary customer codes); airlines are dropped by owner instead.
 FAA_BIZJET = re.compile(
     r"GULFSTREAM|G280|BD-700|BD-100|CL-600-2B16|CL-600-2B19|CL-600-2D24|FALCON|MYSTERE|EMB-550|EMB-545|"
     r"EMB-505|EMBRAER EXECUTIVE|LEARJET|HA-420|HAWKER|PC-24|CESSNA (525|560XL|650|680|700|750)|"
-    r"TEXTRON AVIATION INC (525|560XL|680|700)|RAYTHEON AIRCRAFT COMPANY 390|BOEING 737-[789]H?BC|BBJ")
+    r"TEXTRON AVIATION INC (525|560XL|680|700)|RAYTHEON AIRCRAFT COMPANY 390|BOEING 737-7|BBJ")
 ICAO_BIZJET = re.compile(
     r"^(GLF[4-6]|GA[5-8]C|GL5T|GL7T|GL8T|GLEX|G280|CL30|CL35|CL60|F900|FA[5-8]X|F2TH|FA10|E55P|E545|E550|"
     r"E50P|E35L|LJ[3-7]\d|C25[ABC]|C56X|C650|C680|C68A|C700|C750|HDJT|H25B|PC24|BBJ\d?)$")
@@ -336,7 +336,7 @@ def main():
 
 def write_coverage(public, out):
     """data/coverage.txt: each top-500 company by revenue, with its jets or a note that none were found."""
-    jets = {w.get("ticker"): len(w["tails"]) for w in out if w.get("ticker")}
+    jets = {w["ticker"]: len(w["tails"]) for w in out if w.get("ticker") and w["tails"]}
     top = [c for c in public if c["rank"]]
     found = [c for c in top if jets.get(c["ticker"])]
     lines = ["Top %d US-listed companies by %d revenue (Fortune 500 stand-in): %d with jets found, %d without."
