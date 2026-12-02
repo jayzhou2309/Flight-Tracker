@@ -1,0 +1,49 @@
+# Publishes the dashboard to GitHub Pages. Pages only serves files, so each run polls adsb.lol
+# for a few minutes, refreshes the markets, and deploys the result as static JSON.
+name: Pages snapshot
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"   # GitHub may start scheduled runs late under load
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Tracker state (positions, takeoff/landing history) and the Kalshi index carry over between runs.
+      - uses: actions/cache/restore@v4
+        with:
+          path: data
+          key: tracker-${{ github.run_id }}
+          restore-keys: tracker-
+      - run: python3 -u server.py --snapshot site 8 900
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: data
+          key: tracker-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4

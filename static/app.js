@@ -169,6 +169,7 @@ function emptyText() {
 }
 
 // ---------- selection + detail
+const planeUrl = (tail) => "api/plane/" + encodeURIComponent(tail) + ".json";
 async function select(tail, pan) {
   ui.selected = tail;
   ui.showAllMarkets = false;
@@ -176,7 +177,7 @@ async function select(tail, pan) {
   if (pan && p && p.last) map.flyTo([p.last.lat, p.last.lon], Math.max(map.getZoom(), 7), { duration: 0.8 });
   drawAll();
   try {
-    const r = await fetch("/api/plane?tail=" + encodeURIComponent(tail));
+    const r = await fetch(planeUrl(tail), { cache: "no-store" });
     detailCache = { tail, data: await r.json() };
   } catch (e) { detailCache = { tail, data: null }; }
   if (ui.selected === tail) { drawDetail(); drawSelectedTrail(); }
@@ -290,13 +291,13 @@ function drawAll() {
 
 async function refresh() {
   try {
-    const r = await fetch("/api/state", { cache: "no-store" });
+    const r = await fetch("api/state.json", { cache: "no-store" });
     const first = !state;
     state = await r.json();
     if (first) drawSites();
     drawAll();
     if (ui.selected) {  // keep the selected plane's history fresh
-      const r2 = await fetch("/api/plane?tail=" + encodeURIComponent(ui.selected));
+      const r2 = await fetch(planeUrl(ui.selected), { cache: "no-store" });
       detailCache = { tail: ui.selected, data: await r2.json() };
       drawDetail(); drawSelectedTrail();
     }

@@ -10,6 +10,8 @@ import json
 import math
 import os
 import re
+import shutil
+import sys
 import threading
 import time
 import traceback
@@ -650,41 +652,80 @@ class Handler(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        path, _, query = self.path.partition("?")
-        if path == "/api/plane":
-            return self._plane(urllib.parse.parse_qs(query).get("tail", [""])[0].upper())
-        if path != "/api/state":
-            return super().do_GET()
-        t, m = App.tracker, App.markets
-        with m.lock:
-            snap = m.snapshot
-            kalshi = {"status": m.kalshi_status, "events_indexed": len(m.kalshi_events), "indexed_at": m.kalshi_ts}
-        with t.lock:
-            events = list(reversed(t.events[-300:]))
-        watch = load_watchlist()
-        self._json({
-            "now": time.time(),
-            "watchlist": [{k: v for k, v in w.items() if k != "fleet"} for w in watch],
-            "planes": enrich_planes(t, watch, time.time()),
-            "events": events,
-            "markets": snap,
-            "signals": build_signals(t, snap),
-            "status": {"adsb_last_poll": t.last_poll, "adsb_errors": t.errors,
-                       "market_errors": m.errors, "kalshi": kalshi,
-                       "poll_secs": ADSB_POLL_SECS},
-        })
+        path = urllib.parse.unquote(self.path.partition("?")[0])
+        if path == "/api/state.json":
+            return self._json(state_payload(App.tracker, App.markets, poll_secs=ADSB_POLL_SECS))
+        if path.startswith("/api/plane/") and path.endswith(".json"):
+            return self._json(plane_payload(App.tracker, path[len("/api/plane/"):-len(".json")].upper()))
+        return super().do_GET()
 
-    def _plane(self, tail):
-        """Full history for one tail: every recorded takeoff/landing plus current and last trail."""
-        t = App.tracker
-        with t.lock:
-            st = json.loads(json.dumps(t.planes.get(tail, {})))
-            history = [e for e in t.events if e["tail"] == tail]
-        self._json({"tail": tail, "history": list(reversed(history)),
-                    "trail": st.get("trail") or [], "last_trail": st.get("last_trail") or []})
+
+def state_payload(t, m, poll_secs):
+    with m.lock:
+        snap = m.snapshot
+        kalshi = {"status": m.kalshi_status, "events_indexed": len(m.kalshi_events), "indexed_at": m.kalshi_ts}
+    with t.lock:
+        events = list(reversed(t.events[-300:]))
+    watch = load_watchlist()
+    return {
+        "now": time.time(),
+        "watchlist": [{k: v for k, v in w.items() if k != "fleet"} for w in watch],
+        "planes": enrich_planes(t, watch, time.time()),
+        "events": events,
+        "markets": snap,
+        "signals": build_signals(t, snap),
+        "status": {"adsb_last_poll": t.last_poll, "adsb_errors": t.errors,
+                   "market_errors": m.errors, "kalshi": kalshi, "poll_secs": poll_secs},
+    }
+
+
+def plane_payload(t, tail):
+    """Full history for one tail: every recorded takeoff/landing plus current and last trail."""
+    with t.lock:
+        st = json.loads(json.dumps(t.planes.get(tail, {})))
+        history = [e for e in t.events if e["tail"] == tail]
+    return {"tail": tail, "history": list(reversed(history)),
+            "trail": st.get("trail") or [], "last_trail": st.get("last_trail") or []}
+
+
+def snapshot(out, minutes, every_secs):
+    """One scheduled run for a static host: poll for `minutes` while markets refresh, then write the
+    page plus the same JSON the live server answers with. data/ carries state between runs."""
+    os.makedirs(DATA, exist_ok=True)
+    airports = Airports()
+    airports.load()
+    t, m = Tracker(airports), Markets()
+
+    def markets():
+        if time.time() - m.kalshi_ts > KALSHI_INDEX_SECS or not m.kalshi_events:
+            m.index_kalshi()
+        m.refresh()
+    worker = threading.Thread(target=markets)
+    worker.start()
+    end = time.time() + minutes * 60
+    while True:
+        t.poll_once()
+        if time.time() + ADSB_POLL_SECS > end:
+            break
+        time.sleep(ADSB_POLL_SECS)
+    worker.join()
+
+    shutil.copytree(STATIC, out, dirs_exist_ok=True)
+    os.makedirs(os.path.join(out, "api", "plane"), exist_ok=True)
+    write_json(os.path.join(out, "api", "state.json"), state_payload(t, m, poll_secs=every_secs))
+    for tail in tail_list(load_watchlist()):
+        write_json(os.path.join(out, "api", "plane", tail + ".json"), plane_payload(t, tail))
+    log("snapshot written to %s" % out)
+
+
+def tail_list(watch):
+    return sorted({x.strip().upper() for w in watch for x in w.get("tails", [])})
 
 
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "--snapshot":
+        # server.py --snapshot OUT_DIR MINUTES SCHEDULE_SECS
+        return snapshot(sys.argv[2], float(sys.argv[3]), int(sys.argv[4]))
     airports = Airports()
     airports.load()
     App.tracker, App.markets = Tracker(airports), Markets()

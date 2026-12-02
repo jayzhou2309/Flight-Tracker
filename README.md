@@ -11,6 +11,10 @@ open http://localhost:8000
 
 On first run the server downloads the OurAirports database (12 MB) and indexes every open Kalshi event (about 2 minutes). Both are cached in `data/`.
 
+### GitHub Pages
+
+Pages only serves files, so `.github/workflows/pages.yml` publishes snapshots instead of a live feed. Every 15 minutes (GitHub often starts these runs late), the workflow runs `server.py --snapshot site 8 900`. That polls adsb.lol for 8 minutes while the markets refresh, then writes the page with the same `api/state.json` and `api/plane/<tail>.json` the local server answers. The Actions cache carries `data/` between runs, keeping the takeoff and landing history. Takeoffs and landings that happen between runs are missed. To enable, go to Settings → Pages and set Source to GitHub Actions.
+
 ## Using it
 
 - **Planes panel:** search by tail number, company, person, aircraft type or airport. The tabs are:
