@@ -256,7 +256,7 @@ function drawMarkets() {
 // ---------- signals + activity
 const mktLi = (m) => `<li><span class="src ${m.source}">${m.source}</span> <a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.question)}</a> · <b>${pct(m.yes)}</b></li>`;
 function drawSignals() {
-  const sigs = state.signals.filter((s) => s.nearby.length);
+  const sigs = state.signals;
   $("signals").innerHTML = sigs.length ? sigs.map((s) => {
     const e = s.event;
     const near = s.nearby.map((n) => `<b>${esc(n.company)}</b> (${esc(n.site)}, ${n.km} km)`).join(", ");
@@ -264,7 +264,7 @@ function drawSignals() {
       <div class="meta">${clock(e.ts)} · near ${near}</div>
       ${s.joint_markets.length ? `<div class="tag" style="margin-top:6px">Markets mentioning both</div><ul>${s.joint_markets.map(mktLi).join("")}</ul>` : ""}
       ${s.related_markets.length ? `<div class="tag" style="margin-top:6px">Related markets</div><ul>${s.related_markets.slice(0, 5).map(mktLi).join("")}</ul>` : ""}</div>`;
-  }).join("") : `<div class="empty">No signals yet. One appears when a tracked jet lands within 60 km of another tracked company's HQ,
+  }).join("") : `<div class="empty">No signals yet. One appears when a tracked jet lands within 30 km of another tracked company's HQ, away from its own,
     for example a Walmart jet landing near JPMorgan in New York. Markets that mention both companies are listed first.</div>`;
 
   $("events").innerHTML = state.events.length ? state.events.slice(0, 150).map((e) => `<div class="ev" data-tail="${esc(e.tail)}"><span class="t">${clock(e.ts)}</span>
