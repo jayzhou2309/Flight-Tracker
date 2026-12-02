@@ -146,6 +146,32 @@ class TrackerTest(unittest.TestCase):
         self.assertIsNone(server.enrich_planes(self.t, WATCH, 10)[0]["away_km"])
 
 
+class MarketFetchTest(unittest.TestCase):
+    def test_cached_then_last_good_result_on_error(self):
+        m, calls = server.Markets(), []
+        event = {"title": "Tesla", "slug": "t", "markets": [
+            {"question": "Tesla above $500?", "outcomes": '["Yes", "No"]', "outcomePrices": '["0.4", "0.6"]'}]}
+
+        def fake(url, timeout=25):
+            calls.append(url)
+            if len(calls) > 1:
+                raise OSError("HTTP Error 429")
+            return {"events": [event]}
+        orig, server.http_json = server.http_json, fake
+        m.pace["polymarket"] = server.Pacer(0)
+        rx = server.kw_regex(["Tesla"])
+        try:
+            self.assertEqual(m.polymarket_markets("Tesla", rx)[0]["yes"], 0.4)
+            m.polymarket_markets("Tesla", rx)
+            self.assertEqual(len(calls), 1)  # second call served from cache
+            m.cache[("polymarket", "Tesla")] = (0, m.cache[("polymarket", "Tesla")][1])  # expire it
+            self.assertEqual(m.polymarket_markets("Tesla", rx)[0]["yes"], 0.4)  # 429 -> last good result
+            self.assertEqual(m.failures, {"polymarket": "HTTP Error 429"})
+            self.assertEqual(m.polymarket_markets("Nvidia", server.kw_regex(["Nvidia"])), [])  # no cache: empty
+        finally:
+            server.http_json = orig
+
+
 class NNumberTest(unittest.TestCase):
     def test_known_registrations(self):
         # values from the FAA registry's MODE S CODE HEX column

@@ -13,6 +13,7 @@ import re
 import threading
 import time
 import traceback
+import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -28,6 +29,9 @@ UA = "flight-tracker-dashboard/0.1"
 ADSB_POLL_SECS = 30          # how often each watched tail is polled
 MARKETS_REFRESH_SECS = 600   # Polymarket/Kalshi snapshot refresh
 KALSHI_INDEX_SECS = 3600     # full Kalshi open-event index refresh
+POLY_SEARCH_TTL = 1800       # a Polymarket keyword search is reused this long
+POLY_MIN_GAP = 1.0           # seconds between Polymarket request starts (it rate-limits bursts)
+KALSHI_MIN_GAP = 0.2         # seconds between Kalshi market request starts
 LOST_AFTER_SECS = 600        # airborne plane silent this long -> resolve as landed/lost
 LOW_ALT_FT = 6000            # last seen below this before going silent -> probably landed
 GROUND_GAP_SECS = 3600       # parked and unseen longer than this -> it may have flown unseen legs
@@ -36,6 +40,7 @@ SITE_RADIUS_KM = 60          # landing within this of a company site = signal
 TRAIL_MAX = 3000
 EVENTS_MAX = 50000           # takeoff/landing history kept on disk
 BROADCAST_SECS = 300         # seen within this long = currently broadcasting
+HEX_BATCH = 100              # aircraft per adsb.lol request (120 measured to work)
 
 os.makedirs(DATA, exist_ok=True)
 
@@ -295,25 +300,20 @@ class Tracker:
         return self.airports.ahead(pos["lat"], pos["lon"], track)
 
     def poll_once(self):
-        by_hex, other = {}, []
-        for entry in load_watchlist():
-            for tail in entry.get("tails", []):
-                tail = tail.strip().upper()
-                h = n_to_icao(tail)
-                if h:
-                    by_hex[h] = (tail, entry)
-                else:
-                    other.append((tail, entry))
+        by_hex, other = tail_hexes(load_watchlist())
 
-        # US tails: one request per 40 aircraft
+        # every tail with a known ICAO address: one request per HEX_BATCH aircraft
         hexes = list(by_hex)
-        for i in range(0, len(hexes), 40):
-            chunk = hexes[i:i + 40]
+        for i in range(0, len(hexes), HEX_BATCH):
+            chunk = hexes[i:i + HEX_BATCH]
             try:
                 d = http_json("https://api.adsb.lol/v2/hex/" + ",".join(chunk))
             except Exception as e:  # network blip: keep last state, report it
-                for h in chunk:
+                limited = isinstance(e, urllib.error.HTTPError) and e.code == 429
+                for h in (hexes[i:] if limited else chunk):
                     self.errors[by_hex[h][0]] = str(e)
+                if limited:  # rate-limited: the rest of this round would be refused too
+                    break
                 continue
             seen = {a.get("hex", "").lower(): a for a in d.get("ac", []) if "lat" in a and "lon" in a}
             now = time.time()
@@ -323,7 +323,7 @@ class Tracker:
                 self.errors.pop(tail, None)
             time.sleep(0.5)
 
-        # non-US registrations: look up one by one
+        # registrations with no known address: look up one by one
         for tail, entry in other:
             try:
                 d = http_json("https://api.adsb.lol/v2/reg/" + urllib.parse.quote(tail))
@@ -345,7 +345,36 @@ class Tracker:
             time.sleep(ADSB_POLL_SECS)
 
 
+def tail_hexes(watch):
+    """({icao hex: (tail, entry)}, [(tail, entry) with no known hex]). The hex comes from the
+    watchlist's registry data, else is derived from a US N-number."""
+    by_hex, other = {}, []
+    for entry in watch:
+        known = {f["tail"].upper(): f.get("hex") for f in entry.get("fleet", [])}
+        for tail in entry.get("tails", []):
+            tail = tail.strip().upper()
+            h = known.get(tail) or n_to_icao(tail)
+            if h:
+                by_hex[h.lower()] = (tail, entry)
+            else:
+                other.append((tail, entry))
+    return by_hex, other
+
+
 # ---------------------------------------------------------------- markets
+
+class Pacer:
+    """At most one request start per `gap` seconds across threads; requests may overlap."""
+
+    def __init__(self, gap):
+        self.gap, self.next, self.lock = gap, 0.0, threading.Lock()
+
+    def wait(self):
+        with self.lock:
+            start = max(time.time(), self.next)
+            self.next = start + self.gap
+        time.sleep(max(0.0, start - time.time()))
+
 
 class Markets:
     def __init__(self):
@@ -354,9 +383,26 @@ class Markets:
         self.kalshi_events = cached.get("events", [])
         self.kalshi_ts = cached.get("ts", 0)
         self.kalshi_status = "ready" if self.kalshi_events else "indexing"
-        self.kalshi_market_cache = {}
         self.snapshot = {"ts": None, "markets": []}
-        self.errors = {}
+        self.errors = {}     # source -> last failure in the latest refresh
+        self.failures = {}   # filled during a refresh
+        self.cache = {}      # (source, key) -> (fetched at, value)
+        self.pace = {"polymarket": Pacer(POLY_MIN_GAP), "kalshi": Pacer(KALSHI_MIN_GAP)}
+
+    def _fetch(self, source, key, ttl, url, pick):
+        """pick(JSON at url), cached for ttl and paced per source. On error: the last good value,
+        else [], and the failure is recorded for this refresh."""
+        hit = self.cache.get((source, key))
+        if hit and time.time() - hit[0] < ttl:
+            return hit[1]
+        self.pace[source].wait()
+        try:
+            value = pick(http_json(url))
+        except Exception as e:
+            self.failures[source] = str(e)
+            return hit[1] if hit else []
+        self.cache[(source, key)] = (time.time(), value)
+        return value
 
     # --- Kalshi: no search endpoint, so index every open event's title and match locally
     def index_kalshi(self):
@@ -386,12 +432,9 @@ class Markets:
             hits = [e for e in self.kalshi_events if rx.search(e["title"] + " " + e["sub_title"])][:15]
 
         def fetch(tk):
-            cached = self.kalshi_market_cache.get(tk)
-            if not cached or time.time() - cached[0] > MARKETS_REFRESH_SECS:
-                d = http_json("https://api.elections.kalshi.com/trade-api/v2/markets?event_ticker=" + tk)
-                cached = (time.time(), d.get("markets", []))
-                self.kalshi_market_cache[tk] = cached
-            return cached[1]
+            return self._fetch("kalshi", tk, MARKETS_REFRESH_SECS,
+                               "https://api.elections.kalshi.com/trade-api/v2/markets?event_ticker=" + tk,
+                               lambda d: d.get("markets", []))
 
         with ThreadPoolExecutor(max_workers=3) as pool:
             fetched = list(pool.map(fetch, [e["event_ticker"] for e in hits]))
@@ -413,12 +456,12 @@ class Markets:
                             "url": "https://kalshi.com/markets/" + e["series_ticker"].lower()})
         return out
 
-    # --- Polymarket: has a public search endpoint
+    # --- Polymarket: has a public search endpoint (indexing every open event is ~1.3 GB)
     def polymarket_markets(self, keyword, rx):
         q = urllib.parse.urlencode({"q": keyword, "limit_per_type": 20})
-        d = http_json("https://gamma-api.polymarket.com/public-search?" + q)
         out = []
-        for e in d.get("events") or []:
+        for e in self._fetch("polymarket", keyword, POLY_SEARCH_TTL,
+                             "https://gamma-api.polymarket.com/public-search?" + q, lambda d: d.get("events") or []):
             if e.get("closed"):
                 continue
             for m in e.get("markets") or []:
@@ -454,18 +497,10 @@ class Markets:
                 return []
             found = []
             for kw in w.get("keywords", []):
-                try:
-                    found += self.polymarket_markets(kw, rx)
-                    self.errors.pop("polymarket", None)
-                except Exception as e:
-                    self.errors["polymarket"] = str(e)
-            try:
-                found += self.kalshi_markets(rx)
-                self.errors.pop("kalshi", None)
-            except Exception as e:
-                self.errors["kalshi"] = str(e)
-            return found
+                found += self.polymarket_markets(kw, rx)
+            return found + self.kalshi_markets(rx)
 
+        self.failures = {}
         with ThreadPoolExecutor(max_workers=4) as pool:
             per_company = list(pool.map(fetch_company, watch))
 
@@ -482,7 +517,8 @@ class Markets:
         markets.sort(key=lambda m: -(m["volume"] or 0))
         with self.lock:
             self.snapshot = {"ts": time.time(), "markets": markets}
-        log("markets snapshot: %d markets" % len(markets))
+            self.errors = dict(self.failures)
+        log("markets snapshot: %d markets%s" % (len(markets), " (errors: %s)" % self.errors if self.errors else ""))
 
     def run(self):
         def kalshi_loop():
@@ -568,7 +604,8 @@ def enrich_planes(tracker, watch, now):
         st.pop("last_trail", None)  # served by /api/plane
         if st.get("status") != "airborne":
             st["trail"] = []
-        st.update(person=w.get("person"), company=w["company"], aircraft=info.get("type"),
+        st.update(person=w.get("person"), company=w["company"], ticker=w.get("ticker"), rank=w.get("rank"),
+                  aircraft=info.get("type"),
                   owner=info.get("owner"), registry=info.get("registry"), reg_base=info.get("base"),
                   last_event=last_ev.get(tail))
         st["broadcasting"] = bool(st.get("last_seen") and now - st["last_seen"] < BROADCAST_SECS)
