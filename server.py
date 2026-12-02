@@ -30,6 +30,8 @@ MARKETS_REFRESH_SECS = 600   # Polymarket/Kalshi snapshot refresh
 KALSHI_INDEX_SECS = 3600     # full Kalshi open-event index refresh
 LOST_AFTER_SECS = 600        # airborne plane silent this long -> resolve as landed/lost
 LOW_ALT_FT = 6000            # last seen below this before going silent -> probably landed
+GROUND_GAP_SECS = 3600       # parked and unseen longer than this -> it may have flown unseen legs
+MAX_FLIGHT_SECS = 16 * 3600  # in flight and unseen longer than this -> it can't still be the same flight
 SITE_RADIUS_KM = 60          # landing within this of a company site = signal
 TRAIL_MAX = 3000
 EVENTS_MAX = 50000           # takeoff/landing history kept on disk
@@ -213,8 +215,8 @@ class Tracker:
         with self.lock:
             write_json(os.path.join(DATA, "state.json"), {"planes": self.planes, "events": self.events})
 
-    def _event(self, kind, st, airport, probable=False):
-        ev = {"ts": time.time(), "type": kind, "tail": st["tail"], "person": st.get("person"),
+    def _event(self, kind, st, airport, ts, probable=False):
+        ev = {"ts": ts, "type": kind, "tail": st["tail"], "person": st.get("person"),
               "company": st.get("company"), "airport": airport, "probable": probable}
         self.events.append(ev)
         del self.events[:-EVENTS_MAX]
@@ -233,7 +235,7 @@ class Tracker:
                     alt = last.get("alt")
                     if alt is not None and alt < LOW_ALT_FT:
                         apt = self.airports.nearest(last["lat"], last["lon"], 40)
-                        self._event("landing", st, apt, probable=True)
+                        self._event("landing", st, apt, st["last_seen"], probable=True)
                         st.update(status="ground", at_airport=apt, last_trail=st["trail"], trail=[],
                                   dest_guess=None)
                     else:
@@ -249,10 +251,19 @@ class Tracker:
                    "callsign": (ac.get("flight") or "").strip(), "type": ac.get("t"),
                    "hex": ac.get("hex"), "ts": now}
 
+            # Unseen too long to link this fix to the last one: whatever happened in
+            # between wasn't observed, so log nothing for it and start fresh.
+            gap = now - st["last_seen"] if st["last_seen"] is not None else 0
+            flying = prev in ("airborne", "lost")
+            if prev != "not_seen" and gap > (MAX_FLIGHT_SECS if flying else GROUND_GAP_SECS):
+                if flying:
+                    st["last_trail"], st["trail"] = st["trail"], []
+                prev = "not_seen"
+
             if on_ground:
                 apt = self.airports.nearest(pos["lat"], pos["lon"], 15)
                 if prev in ("airborne", "lost"):
-                    self._event("landing", st, apt)
+                    self._event("landing", st, apt, now)
                     st["last_trail"], st["trail"] = st["trail"], []
                 st.update(status="ground", at_airport=apt, dest_guess=None)
             else:
@@ -260,15 +271,22 @@ class Tracker:
                     low_climb = alt is not None and alt < 5000 and (pos["rate"] or 0) > 0
                     origin = st.get("at_airport") if prev == "ground" else None
                     if origin is None and low_climb:
-                        origin = self.airports.nearest(pos["lat"], pos["lon"], 30)
+                        origin = self._departure_airport(st, pos)
                     if prev == "ground" or low_climb:
-                        self._event("takeoff", st, origin)
+                        self._event("takeoff", st, origin, now)
                     st.update(trail=[], origin=origin)
                 st["status"] = "airborne"
                 st["trail"].append([round(pos["lat"], 4), round(pos["lon"], 4), alt])
                 del st["trail"][:-TRAIL_MAX]
                 st["dest_guess"] = self._guess_dest(pos)
             st["last"], st["last_seen"] = pos, now
+
+    def _departure_airport(self, st, pos):
+        """Where a jet seen climbing out just left: the field it was last parked at, if close."""
+        parked = st.get("at_airport")
+        if parked and haversine_km(pos["lat"], pos["lon"], parked["lat"], parked["lon"]) <= 30:
+            return parked
+        return self.airports.nearest(pos["lat"], pos["lon"], 30)
 
     def _guess_dest(self, pos):
         alt, rate, track = pos["alt"], pos["rate"] or 0, pos["track"]
