@@ -373,3 +373,28 @@ CITIES.update({
     "Newport Beach": (33.6189, -117.9298), "Reno": (39.5296, -119.8138), "Norwalk": (41.1177, -73.4082),
     "Springfield MO": (37.2090, -93.2923),
 })
+
+# Extra owner names for SEC-listed companies, by ticker: subsidiaries and flight-department LLCs
+# the automatic matcher can't tie to the company by name. Each was checked by hand; the note says
+# how and is shown on the dashboard. Matched right after COMPANIES.
+SEC_OWNERS = {
+    "HON": (r"^HONEYWELL (AEROSPACE US LLC|INTERNATIONAL INC)$",
+            "Registered to Honeywell Aerospace US LLC at Honeywell Aerospace's Phoenix HQ."),
+    "MPC": (r"^TESORO AVIATION CO\b",
+            "Registered to Tesoro Aviation Co, an MPC subsidiary, at MPC's HQ address (539 S Main St, Findlay OH)."),
+    "TSN": (r"^TYSON (SHARED SERVICES|FOODS) INC\b",
+            "Registered to Tyson Shared Services at Tyson's HQ address (Springdale AR)."),
+    "HD": (r"^HOMERLEASE CO\b",
+           "Registered to Homerlease Co at Fulton County airport, Atlanta; tails end in HD. Tied to Home Depot by "
+           "location and naming plus aviation-site reports, not by a company filing."),
+    "T": (r"^TRANSPORTATION HOLDINGS (I|II|III|IV|V|VI|VII|VIII|IX|X) LLC$",
+          "Registered to Transportation Holdings I-X LLC at 9215 Weiss St, Dallas Love Field, a building a Texas "
+          "TDLR record (EABPRJB6802690) calls the AT&T Dallas Love Field Hangar."),
+    "BRK-B": (r"^(MARMON GROUP LLC|BNSF EQUIPMENT ACQUISITION COMPANY LLC|MCLANE COMPANY INC|PILOT TRAVEL CENTERS LLC"
+              r"|CTB INC|GARAN MANUFACTURING CORP)$",
+              "Jets of wholly owned subsidiaries (Marmon, BNSF, McLane, Pilot, CTB, Garan), each registered at its "
+              "own HQ; their own executives fly them. NetJets' fractional fleet is excluded."),
+    "GLXY": (r"^GALAXY LIFT LLC$",
+             "Registered to Galaxy Lift LLC at 107 Grand St, New York. Galaxy's 2025 proxy says the company flies a jet "
+             "owned by an entity CEO Mike Novogratz controls; the filing doesn't name the LLC."),
+}

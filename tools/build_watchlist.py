@@ -34,7 +34,7 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sec_companies as sec  # noqa: E402
-from companies import CITIES, COMPANIES  # noqa: E402
+from companies import CITIES, COMPANIES, SEC_OWNERS  # noqa: E402
 
 DATA = os.path.join(ROOT, "data")
 WATCHLIST = os.path.join(ROOT, "watchlist.json")
@@ -130,6 +130,11 @@ class Matcher:
         # SEC companies the curated table already covers are folded into the curated name
         curated_keys = {sec.norm(name): name for _, name in self.curated}
         self.exact, self.loose, self.alias = {}, {}, {}
+        by_ticker = {c["ticker"]: c for c in public}
+        missing = sorted(set(SEC_OWNERS) - set(by_ticker))
+        if missing:
+            raise SystemExit("SEC_OWNERS tickers not listed by the SEC: %s" % ", ".join(missing))
+        self.hand = [(re.compile(rx), by_ticker[tk]) for tk, (rx, _note) in SEC_OWNERS.items()]
         for c in public:  # largest revenue first, so it wins a shared key
             if len(c["loose"]) < 3:
                 continue
@@ -169,6 +174,9 @@ class Matcher:
         for rx, name in self.curated:
             if rx.search(up):
                 return name, None
+        for rx, c in self.hand:
+            if rx.search(up):
+                return self.alias.get(c["cik"], c["display"]), c
 
         def home_state(c):
             hq = self.headquarters(c)
@@ -318,10 +326,13 @@ def main():
             sites = ([{"name": "%s HQ, %s %s" % (name, hq["city"], hq["state"]), "lat": hq["lat"], "lon": hq["lon"]}]
                      if hq and hq["lat"] is not None else [])
             keywords, exclude = market_keywords(name, words), None
+        hand = SEC_OWNERS.get((h["sec"] or {}).get("ticker"))
+        notes = ("%s (checked %s)" % (hand[1], today) if hand else
+                 "Registered to the company in public registries (checked %s). Company-owned, so any "
+                 "executive may be aboard." % today)
         entry = {"company": name, "person": "Corporate fleet", "tails": tails, "keywords": keywords,
                  "sites": sites, "fleet": [dict(h["fleet"][t], tail=t) for t in tails], "source": "registry",
-                 "notes": "Registered to the company in public registries (checked %s). Company-owned, so any "
-                          "executive may be aboard." % today}
+                 "notes": notes}
         entry.update(listing(name, h["sec"]))
         if exclude:
             entry["exclude"] = exclude

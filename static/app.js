@@ -182,6 +182,8 @@ async function select(tail, pan) {
   if (ui.selected === tail) { drawDetail(); drawSelectedTrail(); }
 }
 
+const note = (p) => (state.watchlist.find((w) => w.company === p.company) || {}).notes;
+
 function drawDetail() {
   const p = state.planes.find((x) => x.tail === ui.selected);
   if (!p) {
@@ -207,6 +209,7 @@ function drawDetail() {
       ${p.status === "ground" ? `<dt>At</dt><dd>${aptFull(p.at_airport)}${isAway(p) ? ` · <span class="away">${p.away_km.toLocaleString()} km from HQ</span>` : " · home area"}</dd>` : ""}
       ${p.home_airport ? `<dt>Usual base</dt><dd>${esc(p.home_airport)} (most landings)</dd>` : ""}
       ${p.last && p.last.callsign ? `<dt>Callsign</dt><dd>${esc(p.last.callsign)}</dd>` : ""}
+      ${note(p) ? `<dt>Why tracked</dt><dd class="meta">${esc(note(p))}</dd>` : ""}
     </dl>
     <h3>Flight history</h3>${flights}`;
 }

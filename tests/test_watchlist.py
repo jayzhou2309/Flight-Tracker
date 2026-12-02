@@ -34,6 +34,8 @@ OWNERS = ["LEIDOS INC", "ZIMMER BIOMET LEASING LLC", "NORTHERN HOLDINGS LLC", "D
 
 class MatcherTest(unittest.TestCase):
     def setUp(self):
+        self.real_sec_owners, B.SEC_OWNERS = B.SEC_OWNERS, {}  # the real table names tickers not in PUBLIC
+        self.addCleanup(setattr, B, "SEC_OWNERS", self.real_sec_owners)
         self.m = B.Matcher(PUBLIC, OWNERS, places=None)
         self.m.hq = {c["cik"]: c["_hq"] for c in PUBLIC}  # no SEC requests
 
@@ -55,6 +57,15 @@ class MatcherTest(unittest.TestCase):
     def test_common_name_needs_more_than_a_shared_prefix(self):
         self.assertIsNone(self.name("KESTREL INC", "TX"))
         self.assertIsNone(self.name("QUANTUM AVIATION LLC", "CA"))
+
+    def test_hand_checked_owner_pattern(self):
+        B.SEC_OWNERS = {"T8": (r"^HP INC$", "checked")}
+        m = B.Matcher(PUBLIC + [company(8, "HP INC", state="CA")], OWNERS, places=None)
+        self.assertEqual(m("HP INC", "TX")[0], "HP")  # any state: the pattern was checked by hand
+
+    def test_real_owner_table_tickers_are_listed(self):
+        tickers = {c["ticker"] for c in sec.load()}
+        self.assertEqual(set(self.real_sec_owners) - tickers, set())
 
     def test_address_match_needs_a_related_owner_name(self):
         self.assertEqual(self.name("DSG FINANCE LLC", "PA", "345 Court St", "15108-1234"), "Dick's Sporting Goods")
