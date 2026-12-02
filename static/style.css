@@ -123,3 +123,6 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 
 .leaflet-container { font: inherit; }
 .leaflet-tooltip { font-size: 12px; }
+.world-btn { background: #fff; color: #1f2937 !important; padding: 0 8px; font: 600 12px/30px system-ui, sans-serif;
+  text-decoration: none; display: block; }
+.world-btn:hover { background: #f3f4f6; }

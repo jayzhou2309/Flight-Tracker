@@ -67,10 +67,20 @@ function rowSub(p) {
 
 // ---------- map
 const map = L.map("map", { worldCopyJump: true }).setView([39, -96], 4);
-L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
-  attribution: '&copy; OpenStreetMap &copy; CARTO · positions <a href="https://adsb.lol">adsb.lol</a> (ODbL)',
-  subdomains: "abcd", maxZoom: 18,
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · positions <a href="https://adsb.lol">adsb.lol</a> (ODbL)',
+  maxZoom: 19,
 }).addTo(map);
+const WorldControl = L.Control.extend({
+  options: { position: "topleft" },
+  onAdd() {
+    const b = L.DomUtil.create("a", "leaflet-bar world-btn");
+    b.href = "#"; b.title = "Zoom out to the whole world"; b.textContent = "World";
+    L.DomEvent.on(b, "click", (e) => { L.DomEvent.stop(e); map.setView([25, 0], 2); });
+    return b;
+  },
+});
+new WorldControl().addTo(map);
 const layers = { sites: L.layerGroup().addTo(map), planes: L.layerGroup().addTo(map), sel: L.layerGroup().addTo(map) };
 const markers = {};
 let fitted = false;
@@ -188,6 +198,7 @@ function drawDetail() {
   $("detail").innerHTML = `
     <div class="panel-head"><h2>${esc(p.tail)} <span class="hint">${esc(p.company)}</span></h2><span class="badge ${p.status}">${STATUS[p.status]}</span></div>
     <dl class="kv">
+      <dt>Company</dt><dd>${esc(p.company)}${p.ticker ? ` <span class="tag">${esc(p.ticker)}${p.rank ? ` · #${p.rank} US by revenue` : ""}</span>` : ""}</dd>
       <dt>Person</dt><dd>${esc(p.person || "–")}</dd>
       <dt>Aircraft</dt><dd>${esc(p.aircraft || (p.last && p.last.type) || "–")}</dd>
       <dt>Registered to</dt><dd>${esc(p.owner || "–")}${p.reg_base ? " · " + esc(p.reg_base) : ""}${p.registry ? ` <span class="tag">(${esc(p.registry)})</span>` : ""}</dd>
