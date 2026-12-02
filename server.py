@@ -38,7 +38,8 @@ LOST_AFTER_SECS = 600        # airborne plane silent this long -> resolve as lan
 LOW_ALT_FT = 6000            # last seen below this before going silent -> probably landed
 GROUND_GAP_SECS = 3600       # parked and unseen longer than this -> it may have flown unseen legs
 MAX_FLIGHT_SECS = 16 * 3600  # in flight and unseen longer than this -> it can't still be the same flight
-SITE_RADIUS_KM = 60          # landing within this of a company site = signal
+SITE_RADIUS_KM = 60          # on the ground within this of a company site = home area, not away
+SIGNAL_RADIUS_KM = 30        # landing within this of another company's site = signal (every HQ but one has a jet field within 28 km)
 TRAIL_MAX = 3000
 EVENTS_MAX = 50000           # takeoff/landing history kept on disk
 BROADCAST_SECS = 300         # seen within this long = currently broadcasting
@@ -164,11 +165,13 @@ class Airports:
             for r in csv.DictReader(f):
                 if r.get("type") not in self.TYPES:
                     continue
+                code = r.get("icao_code") or r.get("gps_code") or r.get("ident")
+                if r["type"] == "small_airport" and not re.fullmatch(r"[A-Z]{4}", code or ""):
+                    continue  # private strips (JY43, FD38) have local codes; jets land at ICAO-coded fields
                 try:
                     lat, lon = float(r["latitude_deg"]), float(r["longitude_deg"])
                 except (KeyError, ValueError):
                     continue
-                code = r.get("icao_code") or r.get("gps_code") or r.get("ident")
                 self.rows.append({
                     "code": code, "iata": r.get("iata_code") or "", "name": r.get("name", ""),
                     "city": r.get("municipality", ""), "country": r.get("iso_country", ""),
@@ -560,7 +563,7 @@ def _f(v):
 # ---------------------------------------------------------------- signals
 
 def build_signals(tracker, markets_snapshot):
-    """A watched jet on the ground near ANOTHER watched company's site."""
+    """A watched jet landing near ANOTHER watched company's site, away from its own company's home area."""
     watch = load_watchlist()
     sites = [(w["company"], s) for w in watch for s in w.get("sites", [])]
     by_company = {}
@@ -574,7 +577,7 @@ def build_signals(tracker, markets_snapshot):
             if company == own:
                 continue
             d = haversine_km(apt["lat"], apt["lon"], s["lat"], s["lon"])
-            if d <= SITE_RADIUS_KM and (company not in hits or d < hits[company]["km"]):
+            if d <= SIGNAL_RADIUS_KM and (company not in hits or d < hits[company]["km"]):
                 hits[company] = {"company": company, "site": s.get("name"), "km": round(d, 1)}
         return sorted(hits.values(), key=lambda h: h["km"])
 
@@ -582,14 +585,16 @@ def build_signals(tracker, markets_snapshot):
     with tracker.lock:
         landings = [e for e in tracker.events if e["type"] == "landing" and e.get("airport")]
     for ev in reversed(landings[-50:]):
-        near = nearby(ev["airport"], ev["company"])
         own_home = any(haversine_km(ev["airport"]["lat"], ev["airport"]["lon"], s["lat"], s["lon"]) <= SITE_RADIUS_KM
                        for c, s in sites if c == ev["company"])
+        near = [] if own_home else nearby(ev["airport"], ev["company"])
+        if not near:
+            continue
         joint, related = [], []
         for n in near:
             for m in by_company.get(n["company"], []):
                 (joint if ev["company"] in m["companies"] else related).append(m)
-        signals.append({"event": ev, "nearby": near, "home_base": own_home,
+        signals.append({"event": ev, "nearby": near,
                         "joint_markets": joint[:8], "related_markets": related[:8]})
     return signals
 

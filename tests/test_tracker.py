@@ -70,7 +70,6 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(sigs[0]["nearby"][0]["company"], "Nvidia")
         self.assertEqual(len(sigs[0]["joint_markets"]), 1)
         self.assertEqual(len(sigs[0]["related_markets"]), 1)
-        self.assertFalse(sigs[0]["home_base"])
 
     def test_silent_at_low_altitude_is_probable_landing(self):
         self.feed(ac(36.2, -115.3, 3000, rate=-800, track=100), 0)
@@ -144,6 +143,39 @@ class TrackerTest(unittest.TestCase):
     def test_enrich_home_area_is_not_away(self):
         self.feed(ac(30.195, -97.67, "ground"), 0)  # Austin, next to the company site
         self.assertIsNone(server.enrich_planes(self.t, WATCH, 10)[0]["away_km"])
+
+    def signal_companies(self, lat, lon, company="Tesla"):
+        apt = {"code": "XXXX", "name": "", "lat": lat, "lon": lon}
+        self.t.events = [{"ts": 0, "type": "landing", "tail": "N1", "company": company, "airport": apt}]
+        return [[n["company"] for n in s["nearby"]] for s in server.build_signals(self.t, {"markets": []})]
+
+    def test_landing_in_own_home_area_is_not_a_signal(self):
+        oracle = {"company": "Oracle", "tails": [], "sites": [{"name": "Austin", "lat": 30.2423, "lon": -97.7206}]}
+        with open(server.WATCHLIST, "w") as f:
+            json.dump(WATCH + [oracle], f)
+        # Nvidia's jet lands at Austin: a signal for Tesla and Oracle. Tesla's own jet landing there is not.
+        self.assertEqual(self.signal_companies(30.195, -97.67, company="Nvidia"), [["Tesla", "Oracle"]])
+        self.assertEqual(self.signal_companies(30.195, -97.67), [])
+
+    def test_landing_in_the_wider_metro_is_not_a_signal(self):
+        self.assertEqual(self.signal_companies(37.3707, -121.70), [["Nvidia"]])  # ~23 km east of Nvidia's HQ
+        self.assertEqual(self.signal_companies(37.3707, -121.40), [])  # ~50 km east: same metro, not a signal
+
+
+class AirportsTest(unittest.TestCase):
+    def test_private_strips_are_not_candidates(self):
+        tmp = tempfile.mkdtemp()
+        server.DATA = tmp
+        rows = [("KTEB", "medium_airport", 40.850, -74.061), ("JY43", "small_airport", 41.083, -74.339),
+                ("KMMU", "small_airport", 40.799, -74.415)]
+        with open(os.path.join(tmp, "airports.csv"), "w") as f:
+            f.write("ident,type,name,latitude_deg,longitude_deg,gps_code,municipality,iso_country\n")
+            for code, kind, lat, lon in rows:
+                f.write("%s,%s,%s field,%s,%s,%s,,US\n" % (code, kind, code, lat, lon, code))
+        a = server.Airports()
+        a.load()
+        self.assertEqual(sorted(r["code"] for r in a.rows), ["KMMU", "KTEB"])
+        self.assertEqual(a.nearest(41.08, -74.33, 40)["code"], "KTEB")  # a jet field, not the strip underneath
 
 
 class MarketFetchTest(unittest.TestCase):

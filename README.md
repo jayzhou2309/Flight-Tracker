@@ -23,7 +23,7 @@ Pages only serves files, so `.github/workflows/pages.yml` publishes snapshots in
   - **Away from home:** on the ground more than 60 km from the company's HQ and not at the jet's usual base.
   - **All.**
 - **Click a plane** on the map, in the list, or in the activity log to see its aircraft, registered owner, current route and flight history. The markets panel then switches to that plane's company. With nothing selected, it shows markets for companies whose jets are broadcasting.
-- **Deal-flow signals:** a jet lands within 60 km of another tracked company's HQ. Markets that mention both companies are listed first.
+- **Deal-flow signals:** a jet lands within 30 km of another tracked company's HQ and outside its own company's home area. Markets that mention both companies are listed first.
 
 History (takeoffs and landings) is recorded while the server runs and saved in `data/state.json`. adsb.lol doesn't offer free per-aircraft history, so nothing before the first run is available.
 
