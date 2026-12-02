@@ -31,11 +31,20 @@ History (takeoffs and landings) is recorded while the server runs and saved in `
 python3 tools/build_watchlist.py
 ```
 
-The script matches about 230 US and global companies (`tools/companies.py`) against two sources:
+It matches registered jet owners from two registries:
 - the **FAA registry**: US-registered jets, including US subsidiaries of foreign companies such as Saudi Aramco and Honda;
 - the **ADS-B Exchange aircraft database**: owner/operator data for non-US jets, mainly Canada and Australia.
 
-It keeps business-jet models only. It skips freighters, test fleets, and trustee registrations where the owner is hidden.
+against two lists of companies:
+- **the curated table** in `tools/companies.py`: about 285 US and global companies with hand-written owner patterns. It is checked first.
+- **every US-listed company** from SEC EDGAR (`tools/sec_companies.py`), ranked by reported revenue. The top 500 stand in for the Fortune 500, which isn't freely downloadable. A company matches when the owner is
+  - its exact legal name (`WALMART INC`), if that name is rare among registrants or the owner is registered in the company's HQ state;
+  - its name without "Holdings" or "Group" (`LEIDOS INC` for Leidos Holdings), or its flight department (`ZIMMER BIOMET LEASING LLC`), if the name is rare **and** the owner is registered in the HQ state;
+  - for top-500 companies, an LLC at the company's SEC headquarters address whose name is related to the company (`DSG FINANCE LLC` at Dick's Sporting Goods' HQ). Shared office towers don't count.
+
+It keeps business-jet models only (a Boeing counts only as a BBJ). It skips airlines, test fleets, and trustee registrations where the owner is hidden.
+
+Each run writes `data/coverage.txt`, which lists each top-500 company with its jets or a dash. Most dashes are companies that fly under a trust or an LLC no registry ties to them. To cover one, add a row with an owner pattern to `tools/companies.py`. SEC asks callers to identify themselves; set `SEC_USER_AGENT="your-app you@example.com"` to send your own.
 
 Entries without `"source": "registry"` are hand-curated, for example billionaires' jets held through LLCs. Re-running the script keeps them. To add a company, add a row to `tools/companies.py` and re-run. To add a specific jet, add its tail to a hand-curated entry.
 
@@ -45,10 +54,10 @@ Coverage limit: European and Asian corporate jets are mostly registered offshore
 
 | Piece | Source | Refresh |
 |---|---|---|
-| Positions | `api.adsb.lol/v2/hex/<hex,hex,...>`, 40 aircraft per request. US tails are converted to hex codes locally. | 30s |
+| Positions | `api.adsb.lol/v2/hex/<hex,hex,...>`, 100 aircraft per request. Hex codes come from the registries; US tails without one are converted locally. | 30s |
 | Takeoff/landing | Ground↔air transitions. A jet that goes silent below 6,000 ft for 10 min is logged as a probable landing at the nearest airport. | live |
 | Destination guess | When descending, the nearest large or medium airport within 25° of the current heading | live |
-| Polymarket | `gamma-api.polymarket.com/public-search` | 10 min |
+| Polymarket | `gamma-api.polymarket.com/public-search`, one request per second, each keyword cached 30 min | 30 min |
 | Kalshi | Index of all open events (there's no search API), matched locally | index 1h, prices 10 min |
 
 Planes in the FAA PIA program broadcast rotating addresses and won't match by tail number.
