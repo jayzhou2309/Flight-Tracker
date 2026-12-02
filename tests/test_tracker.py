@@ -1,0 +1,122 @@
+"""Simulated flights through the tracker state machine and signal builder.
+Run: python3 -m unittest discover tests
+"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import server  # noqa: E402
+
+AIRPORTS = [  # small fixture instead of the 12 MB OurAirports file
+    {"code": "KAUS", "iata": "AUS", "name": "Austin-Bergstrom", "city": "Austin", "country": "US",
+     "type": "large_airport", "lat": 30.1945, "lon": -97.6699},
+    {"code": "KSJC", "iata": "SJC", "name": "San Jose Mineta", "city": "San Jose", "country": "US",
+     "type": "large_airport", "lat": 37.3626, "lon": -121.9290},
+    {"code": "KLAS", "iata": "LAS", "name": "Harry Reid", "city": "Las Vegas", "country": "US",
+     "type": "large_airport", "lat": 36.0840, "lon": -115.1537},
+]
+WATCH = [
+    {"company": "Tesla", "person": "Elon Musk", "tails": ["N1"], "keywords": ["Tesla"],
+     "sites": [{"name": "Austin", "lat": 30.2218, "lon": -97.6170}]},
+    {"company": "Nvidia", "person": "Jensen Huang", "tails": [], "keywords": ["Nvidia"],
+     "sites": [{"name": "Santa Clara", "lat": 37.3707, "lon": -121.9638}]},
+]
+
+
+def ac(lat, lon, alt, rate=0, track=270):
+    return {"lat": lat, "lon": lon, "alt_baro": alt, "baro_rate": rate, "track": track, "gs": 400, "t": "GLF6"}
+
+
+class TrackerTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        server.DATA = self.tmp
+        server.WATCHLIST = os.path.join(self.tmp, "watchlist.json")
+        with open(server.WATCHLIST, "w") as f:
+            json.dump(WATCH, f)
+        apts = server.Airports()
+        apts.rows = AIRPORTS
+        self.t = server.Tracker(apts)
+        self.entry = WATCH[0]
+
+    def feed(self, ac_or_none, ts):
+        self.t.update("N1", self.entry, ac_or_none, ts)
+        return self.t.planes["N1"]
+
+    def test_takeoff_landing_and_signal(self):
+        st = self.feed(ac(30.195, -97.67, "ground"), 0)
+        self.assertEqual(st["status"], "ground")
+        self.assertEqual(st["at_airport"]["code"], "KAUS")
+
+        st = self.feed(ac(30.2, -97.7, 2000, rate=2000), 60)
+        self.assertEqual(st["status"], "airborne")
+        self.assertEqual(st["origin"]["code"], "KAUS")
+
+        # descending west of SJC, heading east-ish toward it -> destination guess
+        st = self.feed(ac(37.3, -122.6, 9000, rate=-1500, track=85), 3600)
+        self.assertEqual(st["dest_guess"]["code"], "KSJC")
+
+        st = self.feed(ac(37.363, -121.93, "ground"), 4000)
+        self.assertEqual(st["status"], "ground")
+        self.assertEqual([e["type"] for e in self.t.events], ["takeoff", "landing"])
+
+        sigs = server.build_signals(self.t, {"markets": [
+            {"source": "Polymarket", "question": "Tesla buys Nvidia stake?", "event": "", "companies": ["Tesla", "Nvidia"]},
+            {"source": "Kalshi", "question": "Nvidia above $5T?", "event": "", "companies": ["Nvidia"]},
+        ]})
+        self.assertEqual(sigs[0]["nearby"][0]["company"], "Nvidia")
+        self.assertEqual(len(sigs[0]["joint_markets"]), 1)
+        self.assertEqual(len(sigs[0]["related_markets"]), 1)
+        self.assertFalse(sigs[0]["home_base"])
+
+    def test_silent_at_low_altitude_is_probable_landing(self):
+        self.feed(ac(36.2, -115.3, 3000, rate=-800, track=100), 0)
+        st = self.feed(None, 100)
+        self.assertEqual(st["status"], "airborne")  # not long enough yet
+        st = self.feed(None, 100 + server.LOST_AFTER_SECS)
+        self.assertEqual(st["status"], "ground")
+        self.assertTrue(self.t.events[-1]["probable"])
+        self.assertEqual(self.t.events[-1]["airport"]["code"], "KLAS")
+
+    def test_silent_at_cruise_is_lost_then_lands(self):
+        self.feed(ac(35, -110, 41000), 0)
+        st = self.feed(None, server.LOST_AFTER_SECS + 1)
+        self.assertEqual(st["status"], "lost")
+        st = self.feed(ac(36.085, -115.15, "ground"), 5000)
+        self.assertEqual(st["status"], "ground")
+        self.assertEqual(self.t.events[-1]["type"], "landing")
+
+    def test_picked_up_mid_flight_is_not_a_takeoff(self):
+        self.feed(ac(35, -110, 41000), 0)
+        self.assertEqual(self.t.events, [])
+
+    def test_enrich_marks_away_from_home_and_broadcasting(self):
+        self.feed(ac(36.085, -115.15, "ground"), 1000)  # Las Vegas, ~1,750 km from the Austin site
+        planes = {p["tail"]: p for p in server.enrich_planes(self.t, WATCH, 1100)}
+        self.assertTrue(planes["N1"]["broadcasting"])
+        self.assertGreater(planes["N1"]["away_km"], 1000)
+        planes = {p["tail"]: p for p in server.enrich_planes(self.t, WATCH, 1000 + server.BROADCAST_SECS + 1)}
+        self.assertFalse(planes["N1"]["broadcasting"])
+
+    def test_enrich_home_area_is_not_away(self):
+        self.feed(ac(30.195, -97.67, "ground"), 0)  # Austin, next to the company site
+        self.assertIsNone(server.enrich_planes(self.t, WATCH, 10)[0]["away_km"])
+
+
+class NNumberTest(unittest.TestCase):
+    def test_known_registrations(self):
+        # values from the FAA registry's MODE S CODE HEX column
+        for tail, hexcode in [("N628TS", "a835af"), ("N8628", "abd9b5"), ("N68885", "a9247d"),
+                              ("N11AF", "a029e0"), ("N2N", "a18e7d"), ("N1", "a00001")]:
+            self.assertEqual(server.n_to_icao(tail), hexcode, tail)
+
+    def test_non_us_and_malformed(self):
+        for tail in ["C-GABC", "G-LCYA", "N0ABC", "N12AB3", "NIO", ""]:
+            self.assertIsNone(server.n_to_icao(tail), tail)
+
+
+if __name__ == "__main__":
+    unittest.main()
