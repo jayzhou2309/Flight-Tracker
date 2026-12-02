@@ -413,7 +413,15 @@ class Markets:
             url = "https://api.elections.kalshi.com/trade-api/v2/events?status=open&limit=200"
             if cursor:
                 url += "&cursor=" + urllib.parse.quote(cursor)
-            d = http_json(url)
+            for attempt in range(5):  # ~60 pages: a shared IP (CI) gets rate-limited partway
+                self.pace["kalshi"].wait()
+                try:
+                    d = http_json(url)
+                    break
+                except urllib.error.HTTPError as e:
+                    if e.code != 429 or attempt == 4:
+                        raise
+                    time.sleep(5 * 2 ** attempt)
             for e in d.get("events", []):
                 if e.get("category") == "Sports":
                     continue
@@ -698,7 +706,10 @@ def snapshot(out, minutes, every_secs):
 
     def markets():
         if time.time() - m.kalshi_ts > KALSHI_INDEX_SECS or not m.kalshi_events:
-            m.index_kalshi()
+            try:
+                m.index_kalshi()
+            except Exception as e:  # keep last run's index, or none; Polymarket still refreshes
+                log("kalshi index failed: %s" % e)
         m.refresh()
     worker = threading.Thread(target=markets)
     worker.start()
