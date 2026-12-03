@@ -1,5 +1,5 @@
 # Publishes the dashboard to GitHub Pages. Pages only serves files, so each run polls adsb.lol
-# for a few minutes, refreshes the markets, and deploys the result as static JSON.
+# for a few minutes, refreshes the markets, and pushes the result as static JSON to gh-pages.
 name: Pages snapshot
 
 on:
@@ -10,10 +10,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: read
-  actions: read
-  pages: write
-  id-token: write
+  contents: write
 
 concurrency:
   group: pages
@@ -23,9 +20,6 @@ jobs:
   snapshot:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -43,33 +37,16 @@ jobs:
         with:
           path: data
           key: tracker-${{ github.run_id }}-${{ github.run_attempt }}
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: site
-      # actions/deploy-pages sends the commit SHA as the build version, and Pages ignores a
-      # second deployment of a version it already has. Scheduled runs all share one commit,
-      # so each run sends its own version instead.
-      - id: deploy
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const crypto = require('crypto')
-            const { owner, repo } = context.repo
-            const { data: { artifacts } } = await github.rest.actions.listWorkflowRunArtifacts({
-              owner, repo, run_id: context.runId, name: 'github-pages' })
-            if (artifacts.length !== 1) throw new Error(`expected 1 github-pages artifact, found ${artifacts.length}`)
-            const version = crypto.createHash('sha1')
-              .update(`${context.sha}-${context.runId}-${process.env.GITHUB_RUN_ATTEMPT}`).digest('hex')
-            const { data: deployment } = await github.request('POST /repos/{owner}/{repo}/pages/deployments', {
-              owner, repo, artifact_id: artifacts[0].id, pages_build_version: version,
-              oidc_token: await core.getIDToken() })
-            core.info(`Pages deployment ${deployment.id} for build version ${version}`)
-            for (let i = 0; i < 120; i++) {
-              await new Promise(r => setTimeout(r, 5000))
-              const { data: { status } } = await github.request('GET /repos/{owner}/{repo}/pages/deployments/{id}', {
-                owner, repo, id: deployment.id })
-              if (status === 'succeed') { core.setOutput('page_url', deployment.page_url); return }
-              if (['deployment_failed', 'deployment_perms_error', 'deployment_content_failed',
-                   'deployment_cancelled', 'deployment_lost'].includes(status)) throw new Error(`Pages deployment ${status}`)
-            }
-            throw new Error('Pages deployment did not finish in 10 minutes')
+      # Pages serves the gh-pages branch. Each run replaces it with one new commit: Pages skips an
+      # Actions deploy whose commit it has already deployed, and scheduled runs all share one commit.
+      - name: Push snapshot to gh-pages
+        working-directory: site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          touch .nojekyll
+          git init -q -b gh-pages
+          git add -A
+          git -c user.name=github-actions -c "user.email=41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qm "Snapshot $(date -u +%Y-%m-%dT%H:%MZ) from ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
