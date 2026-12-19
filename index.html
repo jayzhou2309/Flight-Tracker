@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jet Flow</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>Jet Flow</h1>
+      <span class="sub">Corporate &amp; executive jets × prediction markets</span>
+    </div>
+    <div id="status" class="status"></div>
+  </header>
+
+  <main>
+    <section class="panel map-panel">
+      <div id="map"></div>
+      <div class="legend">
+        <span><i class="dot airborne"></i>Airborne</span>
+        <span><i class="dot ground"></i>On ground</span>
+        <span><i class="dot lost"></i>Out of coverage</span>
+        <span><i class="sq"></i>Company HQ</span>
+        <span><i class="dash"></i>Guessed destination</span>
+      </div>
+    </section>
+
+    <section class="panel planes-panel">
+      <div class="panel-head">
+        <h2>Planes <span class="hint" id="plane-count"></span></h2>
+      </div>
+      <input id="plane-search" type="search" placeholder="Search tail, company, person, aircraft, airport…" autocomplete="off">
+      <div id="tabs" class="tabs" role="tablist"></div>
+      <div id="plane-list" class="plane-list"></div>
+    </section>
+
+    <section class="panel detail-panel">
+      <div id="detail"></div>
+    </section>
+
+    <section class="panel markets-panel">
+      <div class="panel-head">
+        <h2 id="mkt-title">Prediction markets</h2>
+        <button id="mkt-clear" class="link-btn" hidden>Show all</button>
+      </div>
+      <div class="hint" id="mkt-meta"></div>
+      <div class="filters">
+        <input id="mkt-search" type="search" placeholder="Filter markets…" autocomplete="off">
+        <div id="src-chips" class="chips"></div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Source</th><th>Market</th><th class="num">Yes</th><th class="num">Volume</th><th>Closes</th></tr></thead>
+          <tbody id="markets"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel signals-panel">
+      <h2>Deal-flow signals <span class="hint">a jet lands within 30 km of another tracked company's HQ</span></h2>
+      <div id="signals"></div>
+    </section>
+
+    <section class="panel activity-panel">
+      <h2>Activity log <span class="hint">every recorded takeoff and landing</span></h2>
+      <div id="events"></div>
+    </section>
+  </main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
